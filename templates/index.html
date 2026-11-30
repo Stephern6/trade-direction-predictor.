@@ -1,0 +1,209 @@
+
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Trade Direction Predictor AI</title>
+<script src="https://unpkg.com/lightweight-charts@4.2.0/dist/lightweight-charts.standalone.production.js"></script>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#0b1120;color:#e5e7eb;font-family:Arial,sans-serif}
+header{padding:18px;background:#111b2e;border-bottom:1px solid #263449}
+h2{margin:0;color:#38bdf8}
+main{padding:16px;max-width:1200px;margin:auto}
+.controls{display:flex;flex-wrap:wrap;gap:10px;margin:18px 0}
+select,input,button{padding:12px;background:#17243a;color:white;border:1px solid #34445d;border-radius:7px}
+button{background:#0284c7;border:0;font-weight:bold}
+.panel{background:#111b2e;border:1px solid #263449;border-radius:10px;padding:16px;margin-bottom:15px}
+.grid{display:grid;grid-template-columns:repeat(2,1fr);gap:12px}
+.value{font-size:22px;font-weight:bold;margin-top:8px}
+.muted{color:#94a3b8;font-size:13px}
+#chart{height:350px;width:100%}
+.green{color:#22c55e}
+.red{color:#ef4444}
+.yellow{color:#facc15}
+@media(min-width:700px){.grid{grid-template-columns:repeat(4,1fr)}}
+</style>
+</head>
+<body>
+<header>
+<h2>TRADE DIRECTION PREDICTOR AI</h2>
+<p class="muted">Technical analysis and market intelligence</p>
+</header>
+
+<main>
+<div class="controls">
+<select id="symbol">
+<option value="XAU/USD">Gold - XAU/USD</option>
+<option value="EUR/USD">EUR/USD</option>
+<option value="GBP/USD">GBP/USD</option>
+<option value="USD/JPY">USD/JPY</option>
+<option value="BTC/USD">Bitcoin - BTC/USD</option>
+</select>
+
+<select id="interval">
+<option value="1min">M1</option>
+<option value="5min" selected>M5</option>
+<option value="15min">M15</option>
+<option value="30min">M30</option>
+<option value="1h">H1</option>
+<option value="4h">H4</option>
+</select>
+
+<button onclick="loadMarket()">ANALYSE MARKET</button>
+</div>
+
+<div class="panel">
+<div class="muted">LIVE MARKET CHART</div>
+<div id="chart"></div>
+</div>
+
+<div class="grid">
+<div class="panel">
+<div class="muted">CURRENT PRICE</div>
+<div class="value" id="price">--</div>
+</div>
+<div class="panel">
+<div class="muted">MARKET SIGNAL</div>
+<div class="value yellow" id="signal">WAIT</div>
+</div>
+<div class="panel">
+<div class="muted">RSI (14)</div>
+<div class="value" id="rsi">--</div>
+</div>
+<div class="panel">
+<div class="muted">EMA 20 / EMA 50</div>
+<div class="value" id="ema">--</div>
+</div>
+</div>
+
+<div class="panel">
+<h3>TRADE ANALYSIS</h3>
+<div class="grid">
+<div><div class="muted">ENTRY</div><div class="value" id="entry">--</div></div>
+<div><div class="muted">STOP LOSS</div><div class="value red" id="sl">--</div></div>
+<div><div class="muted">TAKE PROFIT</div><div class="value green" id="tp">--</div></div>
+<div><div class="muted">SIGNAL SCORE</div><div class="value" id="score">--</div></div>
+</div>
+<p class="muted" id="status">Waiting for market data...</p>
+</div>
+
+<div class="panel">
+<h3>INDICATOR SUMMARY</h3>
+<p id="summary">Market analysis will appear here.</p>
+<p class="muted">EMA trend and RSI momentum analysis. Signals are rule-based, not guaranteed predictions.</p>
+</div>
+
+</main>
+
+<script>
+const chartElement = document.getElementById("chart");
+const chart = LightweightCharts.createChart(chartElement,{
+  layout:{background:{color:"#111b2e"},textColor:"#d1d5db"},
+  grid:{vertLines:{color:"#263449"},horzLines:{color:"#263449"}},
+  timeScale:{timeVisible:true,borderColor:"#34445d"},
+  rightPriceScale:{borderColor:"#34445d"}
+});
+
+const candles = chart.addCandlestickSeries({
+  upColor:"#22c55e",
+  downColor:"#ef4444",
+  borderUpColor:"#22c55e",
+  borderDownColor:"#ef4444",
+  wickUpColor:"#22c55e",
+  wickDownColor:"#ef4444"
+});
+
+new ResizeObserver(entries=>{
+  if(entries.length){
+    chart.applyOptions({width:entries[0].contentRect.width});
+  }
+}).observe(chartElement);
+
+function average(values,period){
+  if(values.length<period)return null;
+  return values.slice(-period).reduce((a,b)=>a+b,0)/period;
+}
+
+function calculateRSI(values){
+  if(values.length<15)return null;
+  let gains=0,losses=0;
+  for(let i=values.length-14;i<values.length;i++){
+    const change=values[i]-values[i-1];
+    if(change>0)gains+=change;
+    else losses-=change;
+  }
+  if(losses===0)return 100;
+  return 100-(100/(1+gains/losses));
+}
+
+async function loadMarket(){
+  const symbol=document.getElementById("symbol").value;
+  const interval=document.getElementById("interval").value;
+  document.getElementById("status").textContent="Fetching market data...";
+
+  try{
+    const response=await fetch(
+      `/api/market-data?symbol=${encodeURIComponent(symbol)}&interval=${interval}`
+    );
+    const data=await response.json();
+    if(!response.ok)throw new Error(data.error||"Market data unavailable");
+
+    const values=data.values||[];
+    if(values.length<2)throw new Error("Not enough price data");
+
+    const ordered=[...values].reverse();
+    const close=ordered.map(v=>Number(v.close));
+
+    const chartData=ordered.map(v=>({
+      time:Math.floor(new Date(v.datetime.replace(" ","T")+"Z").getTime()/1000),
+      open:Number(v.open),
+      high:Number(v.high),
+      low:Number(v.low),
+      close:Number(v.close)
+    }));
+
+    candles.setData(chartData);
+    chart.timeScale().fitContent();
+
+    const last=close[close.length-1];
+    const ema20=average(close.slice(-20),20);
+    const ema50=average(close.slice(-50),50);
+    const rsi=calculateRSI(close);
+
+    document.getElementById("price").textContent=last;
+    document.getElementById("rsi").textContent=rsi===null?"--":rsi.toFixed(2);
+    document.getElementById("ema").textContent=
+      ema20===null||ema50===null?"--":ema20.toFixed(4)+" / "+ema50.toFixed(4);
+
+    let score=0;
+    if(ema20!==null&&ema50!==null&&ema20>ema50)score++;
+    if(ema20!==null&&last>ema20)score++;
+    if(rsi!==null&&rsi>55)score++;
+    if(ema20!==null&&ema50!==null&&ema20<ema50)score--;
+    if(ema20!==null&&last<ema20)score--;
+    if(rsi!==null&&rsi<45)score--;
+
+    const signal=score>=2?"BUY":score<=-2?"SELL":"WAIT";
+    const signalElement=document.getElementById("signal");
+    signalElement.textContent=signal;
+    signalElement.className="value "+(signal==="BUY"?"green":signal==="SELL"?"red":"yellow");
+
+    document.getElementById("entry").textContent=last;
+    document.getElementById("score").textContent=score+"/3";
+    document.getElementById("sl").textContent="Requires ATR";
+    document.getElementById("tp").textContent="Requires ATR";
+
+    document.getElementById("summary").textContent=
+      `EMA trend: ${ema20!==null&&ema50!==null?(ema20>ema50?"Bullish":"Bearish"):"Insufficient data"}. RSI: ${rsi===null?"Unavailable":rsi.toFixed(2)}. Signal: ${signal}.`;
+
+    document.getElementById("status").textContent=
+      "Market data received. Last candle: "+ordered[ordered.length-1].datetime;
+  }catch(error){
+    document.getElementById("status").textContent="Error: "+error.message;
+  }
+}
+</script>
+</body>
+</html>
