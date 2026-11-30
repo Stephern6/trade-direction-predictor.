@@ -15,13 +15,11 @@ VALID_INTERVALS = [
     "45min", "1h", "2h", "4h", "8h", "1day"
 ]
 
+from flask import render_template
+
 @app.route("/")
 def home():
-    return jsonify({
-        "status": "online",
-        "project": "Trade Direction Predictor"
-    })
-
+    return render_template("index.html")
 @app.route("/health")
 def health():
     return jsonify({
