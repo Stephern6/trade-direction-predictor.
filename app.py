@@ -1,7 +1,7 @@
 
 import os
 import requests
-from flask import Flask, request, jsonify
+from flask import Flask, request, jsonify, render_template
 from flask_cors import CORS
 
 app = Flask(__name__)
@@ -15,17 +15,50 @@ VALID_INTERVALS = [
     "45min", "1h", "2h", "4h", "8h", "1day"
 ]
 
-from flask import render_template
+
+def calculate_atr(values, period=14):
+    if len(values) < period + 1:
+        return None
+
+    candles = list(reversed(values))
+    true_ranges = []
+
+    for i in range(1, len(candles)):
+        high = float(candles[i]["high"])
+        low = float(candles[i]["low"])
+        previous_close = float(candles[i - 1]["close"])
+
+        tr = max(
+            high - low,
+            abs(high - previous_close),
+            abs(low - previous_close)
+        )
+
+        true_ranges.append(tr)
+
+    if len(true_ranges) < period:
+        return None
+
+    atr = sum(true_ranges[:period]) / period
+
+    for tr in true_ranges[period:]:
+        atr = ((atr * (period - 1)) + tr) / period
+
+    return atr
+
 
 @app.route("/")
 def home():
     return render_template("index.html")
+
+
 @app.route("/health")
 def health():
     return jsonify({
         "status": "healthy",
         "api_key_configured": bool(API_KEY)
     })
+
 
 @app.route("/api/market-data")
 def market_data():
@@ -63,22 +96,39 @@ def market_data():
                 "error": data.get("message", "Market data request failed")
             }), 502
 
+        values = data.get("values", [])
+
+        if not values:
+            return jsonify({
+                "error": "No market candles returned"
+            }), 502
+
+        atr = calculate_atr(values, 14)
+
         return jsonify({
             "status": "success",
             "symbol": symbol,
             "interval": interval,
             "meta": data.get("meta", {}),
-            "values": data.get("values", [])
+            "values": values,
+            "atr": atr,
+            "atr_period": 14
         })
 
     except requests.exceptions.Timeout:
-        return jsonify({"error": "Market data request timed out"}), 504
+        return jsonify({
+            "error": "Market data request timed out"
+        }), 504
 
     except requests.exceptions.RequestException:
-        return jsonify({"error": "Could not connect to market data provider"}), 502
+        return jsonify({
+            "error": "Could not connect to market data provider"
+        }), 502
 
-    except ValueError:
-        return jsonify({"error": "Invalid response from market data provider"}), 502
+    except (ValueError, KeyError, TypeError):
+        return jsonify({
+            "error": "Invalid market data response"
+        }), 502
 
 
 if __name__ == "__main__":
